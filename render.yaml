@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: remarket-backend
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci && npm run build
+    startCommand: node ./build/src/server.js
+    healthCheckPath: /v1/status
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: BUILD_MODE
+        value: production
+      - key: MONGO_DB
+        sync: false
+      - key: DB_NAME
+        value: remarket_db
+      - key: WEBSITE_DOMAIN_PRODUCTION
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: ACCESS_TOKEN_SECRET_SIGNATURE
+        generateValue: true
+      - key: ACCESS_TOKEN_LIFE
+        value: 2h
+      - key: REFRESH_TOKEN_SECRET_SIGNATURE
+        generateValue: true
+      - key: REFRESH_TOKEN_LIFE
+        value: 14d
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
