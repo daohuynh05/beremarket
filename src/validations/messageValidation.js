@@ -5,7 +5,8 @@ import ApiError from '~/utils/ApiError'
 const sendMessage = async (req, res, next) => {
   const correctCondition = Joi.object({
     receiverId: Joi.string().required(),
-    message: Joi.string().required().max(2000)
+    message: Joi.string().required().trim().min(1).max(2000),
+    listingId: Joi.string().allow(null, '').optional()
   })
 
   try {

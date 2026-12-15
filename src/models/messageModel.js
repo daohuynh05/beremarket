@@ -7,7 +7,7 @@ const MESSAGE_COLLECTION_SCHEMA = Joi.object({
   conversationId: Joi.string().required(),
   senderId: Joi.string().required(),
   receiverId: Joi.string().required(),
-  message: Joi.string().required().trim().strict(),
+  message: Joi.string().required().trim().max(2000),
   isRead: Joi.boolean().default(false),
   createdAt: Joi.date().timestamp('javascript').default(Date.now),
   updatedAt: Joi.date().timestamp('javascript').default(null),
@@ -21,47 +21,44 @@ const validateBeforeCreate = async (data) => {
 }
 
 const createNew = async (data) => {
-  try {
-    const validData = await validateBeforeCreate(data)
-    const dataToInsert = {
-      ...validData,
-      conversationId: new ObjectId(validData.conversationId),
-      senderId: new ObjectId(validData.senderId),
-      receiverId: new ObjectId(validData.receiverId)
-    }
-    return await GET_DB()
-      .collection(MESSAGE_COLLECTION_NAME)
-      .insertOne(dataToInsert)
-  } catch (error) {
-    throw new Error(error)
+  const validData = await validateBeforeCreate(data)
+  const dataToInsert = {
+    ...validData,
+    conversationId: new ObjectId(validData.conversationId),
+    senderId: new ObjectId(validData.senderId),
+    receiverId: new ObjectId(validData.receiverId)
   }
+  return await GET_DB()
+    .collection(MESSAGE_COLLECTION_NAME)
+    .insertOne(dataToInsert)
 }
 
 const findOneById = async (messageId) => {
-  try {
-    return await GET_DB()
-      .collection(MESSAGE_COLLECTION_NAME)
-      .findOne({
-        _id: new ObjectId(messageId)
-      })
-  } catch (error) {
-    throw new Error(error)
-  }
+  if (!ObjectId.isValid(messageId)) return null
+  return await GET_DB()
+    .collection(MESSAGE_COLLECTION_NAME)
+    .findOne({ _id: new ObjectId(messageId) })
 }
 
 const findByConversationId = async (conversationId) => {
-  try {
-    const db = GET_DB()
-    const cursor = db
-      .collection(MESSAGE_COLLECTION_NAME)
-      .find({
-        conversationId: new ObjectId(conversationId)
-      })
-      .sort({ createdAt: 1 })
-    return await cursor.toArray()
-  } catch (error) {
-    throw new Error(error)
-  }
+  return await GET_DB()
+    .collection(MESSAGE_COLLECTION_NAME)
+    .find({ conversationId: new ObjectId(conversationId), _destroy: { $ne: true } })
+    .sort({ createdAt: 1 })
+    .toArray()
+}
+
+const markAsRead = async (conversationId, receiverId) => {
+  return await GET_DB()
+    .collection(MESSAGE_COLLECTION_NAME)
+    .updateMany(
+      {
+        conversationId: new ObjectId(conversationId),
+        receiverId: new ObjectId(receiverId),
+        isRead: false
+      },
+      { $set: { isRead: true, updatedAt: Date.now() } }
+    )
 }
 
 export const messageModel = {
@@ -69,5 +66,6 @@ export const messageModel = {
   MESSAGE_COLLECTION_SCHEMA,
   createNew,
   findByConversationId,
-  findOneById
+  findOneById,
+  markAsRead
 }

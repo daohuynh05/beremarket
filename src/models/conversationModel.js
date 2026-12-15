@@ -5,8 +5,9 @@ import { GET_DB } from '~/config/mongodb'
 const CONVERSATION_COLLECTION_NAME = 'conversations'
 const CONVERSATION_COLLECTION_SCHEMA = Joi.object({
   participants: Joi.array().items(Joi.string()).length(2).required(),
+  listingId: Joi.string().allow(null, '').default(null),
   createdAt: Joi.date().timestamp('javascript').default(Date.now),
-  updatedAt: Joi.date().timestamp('javascript').default(null),
+  updatedAt: Joi.date().timestamp('javascript').default(Date.now),
   _destroy: Joi.boolean().default(false)
 })
 
@@ -17,125 +18,169 @@ const validateBeforeCreate = async (data) => {
 }
 
 const createNew = async (data) => {
-  try {
-    const validData = await validateBeforeCreate(data)
-    const dataToInsert = {
-      ...validData,
-      participants: validData.participants.map((id) => new ObjectId(id))
-    }
-    return await GET_DB()
-      .collection(CONVERSATION_COLLECTION_NAME)
-      .insertOne(dataToInsert)
-  } catch (error) {
-    throw new Error(error)
+  const validData = await validateBeforeCreate(data)
+  const dataToInsert = {
+    ...validData,
+    participants: validData.participants.map((id) => new ObjectId(id)),
+    listingId:
+      validData.listingId && ObjectId.isValid(validData.listingId)
+        ? new ObjectId(validData.listingId)
+        : null
   }
+  return await GET_DB()
+    .collection(CONVERSATION_COLLECTION_NAME)
+    .insertOne(dataToInsert)
 }
 
 const findOneById = async (conversationId) => {
-  try {
-    return await GET_DB()
-      .collection(CONVERSATION_COLLECTION_NAME)
-      .findOne({
-        _id: new ObjectId(conversationId)
-      })
-  } catch (error) {
-    throw new Error(error)
+  if (!ObjectId.isValid(conversationId)) return null
+  return await GET_DB()
+    .collection(CONVERSATION_COLLECTION_NAME)
+    .findOne({ _id: new ObjectId(conversationId) })
+}
+
+const touchConversation = async (conversationId, listingId = null) => {
+  const updateFields = { updatedAt: Date.now() }
+  if (listingId && ObjectId.isValid(listingId)) {
+    updateFields.listingId = new ObjectId(listingId)
   }
+  await GET_DB()
+    .collection(CONVERSATION_COLLECTION_NAME)
+    .updateOne({ _id: new ObjectId(conversationId) }, { $set: updateFields })
 }
 
 const findByParticipantId = async (userId) => {
-  try {
-    const db = GET_DB()
-    const conversations = await db
-      .collection(CONVERSATION_COLLECTION_NAME)
-      .aggregate([
-        // 1. Tìm các cuộc trò chuyện có người dùng hiện tại
-        {
-          $match: {
-            participants: new ObjectId(userId)
-          }
-        },
-        // 2. Join với collection 'users' để lấy thông tin người tham gia
-        {
-          $lookup: {
-            from: 'users',
-            localField: 'participants',
-            foreignField: '_id',
-            as: 'participantDetails'
-          }
-        },
-        // 3. Tối ưu: Join với collection 'messages' và chỉ lấy tin nhắn cuối cùng
-        {
-          $lookup: {
-            from: 'messages',
-            let: { conversationId: '$_id' },
-            pipeline: [
+  const db = GET_DB()
+  const currentUserObjId = new ObjectId(userId)
+
+  return await db
+    .collection(CONVERSATION_COLLECTION_NAME)
+    .aggregate([
+      {
+        $match: {
+          participants: currentUserObjId,
+          _destroy: { $ne: true }
+        }
+      },
+      {
+        $lookup: {
+          from: 'users',
+          localField: 'participants',
+          foreignField: '_id',
+          as: 'participantDetails'
+        }
+      },
+      {
+        $lookup: {
+          from: 'listings',
+          localField: 'listingId',
+          foreignField: '_id',
+          as: 'listingArr'
+        }
+      },
+      {
+        $lookup: {
+          from: 'messages',
+          let: { convId: '$_id' },
+          pipeline: [
+            { $match: { $expr: { $eq: ['$conversationId', '$$convId'] } } },
+            { $sort: { createdAt: -1 } },
+            { $limit: 1 }
+          ],
+          as: 'lastMessageArr'
+        }
+      },
+      {
+        $lookup: {
+          from: 'messages',
+          let: { convId: '$_id' },
+          pipeline: [
+            {
+              $match: {
+                $expr: {
+                  $and: [
+                    { $eq: ['$conversationId', '$$convId'] },
+                    { $eq: ['$receiverId', currentUserObjId] },
+                    { $eq: ['$isRead', false] }
+                  ]
+                }
+              }
+            },
+            { $count: 'count' }
+          ],
+          as: 'unreadArr'
+        }
+      },
+      {
+        $addFields: {
+          otherParticipant: {
+            $arrayElemAt: [
               {
-                $match: {
-                  $expr: { $eq: ['$conversationId', '$$conversationId'] }
+                $filter: {
+                  input: '$participantDetails',
+                  as: 'participant',
+                  cond: { $ne: ['$$participant._id', currentUserObjId] }
                 }
               },
-              { $sort: { createdAt: -1 } },
-              { $limit: 1 }
-            ],
-            as: 'lastMessageArr'
-          }
-        },
-        // 4. Thêm các trường mới
-        {
-          $addFields: {
-            // Tìm người tham gia còn lại
-            otherParticipant: {
-              $arrayElemAt: [
-                {
-                  $filter: {
-                    input: '$participantDetails',
-                    as: 'participant',
-                    cond: { $ne: ['$$participant._id', new ObjectId(userId)] }
-                  }
-                },
-                0
-              ]
-            },
-            // Lấy tin nhắn cuối cùng
-            lastMessage: { $arrayElemAt: ['$lastMessageArr', 0] }
-          }
-        },
-        // 5. Sắp xếp theo tin nhắn cuối cùng
-        { $sort: { 'lastMessage.createdAt': -1 } },
-        // 6. Định hình lại output
-        {
-          $project: {
-            participants: 1,
-            createdAt: 1,
-            updatedAt: 1,
-            lastMessage: 1,
-            // Chọn lọc và định hình lại trường otherParticipant
-            otherParticipant: {
-              _id: '$otherParticipant._id',
-              displayName: '$otherParticipant.name', // Sửa từ displayName thành name
-              avatar: '$otherParticipant.avatar'
-            }
+              0
+            ]
+          },
+          lastMessage: { $arrayElemAt: ['$lastMessageArr', 0] },
+          listingDoc: { $arrayElemAt: ['$listingArr', 0] },
+          unreadCount: {
+            $ifNull: [{ $arrayElemAt: ['$unreadArr.count', 0] }, 0]
           }
         }
-      ])
-      .toArray()
-    return conversations
-  } catch (error) {
-    throw new Error(error)
-  }
+      },
+      { $sort: { 'lastMessage.createdAt': -1, updatedAt: -1 } },
+      {
+        $project: {
+          participants: 1,
+          createdAt: 1,
+          updatedAt: 1,
+          lastMessage: 1,
+          unreadCount: 1,
+          otherParticipant: {
+            _id: '$otherParticipant._id',
+            displayName: {
+              $cond: [
+                {
+                  $and: [
+                    { $ne: ['$otherParticipant.shopProfile.shopName', null] },
+                    { $ne: ['$otherParticipant.shopProfile.shopName', ''] }
+                  ]
+                },
+                '$otherParticipant.shopProfile.shopName',
+                '$otherParticipant.displayName'
+              ]
+            },
+            role: '$otherParticipant.role',
+            avatar: '$otherParticipant.avatar'
+          },
+          listing: {
+            $cond: [
+              { $ifNull: ['$listingDoc._id', false] },
+              {
+                _id: '$listingDoc._id',
+                title: '$listingDoc.title',
+                price: '$listingDoc.price',
+                image: { $arrayElemAt: ['$listingDoc.images', 0] }
+              },
+              null
+            ]
+          }
+        }
+      }
+    ])
+    .toArray()
 }
 
 const findByParticipants = async (participants) => {
-  try {
-    return await GET_DB()
-      .collection(CONVERSATION_COLLECTION_NAME)
-      .findOne({
-        participants: { $all: participants.map((id) => new ObjectId(id)) }
-      })
-  } catch (error) {
-    throw new Error(error)
-  }
+  return await GET_DB()
+    .collection(CONVERSATION_COLLECTION_NAME)
+    .findOne({
+      participants: { $all: participants.map((id) => new ObjectId(id)) }
+    })
 }
 
 export const conversationModel = {
@@ -143,6 +188,7 @@ export const conversationModel = {
   CONVERSATION_COLLECTION_SCHEMA,
   createNew,
   findOneById,
+  touchConversation,
   findByParticipantId,
   findByParticipants
 }
