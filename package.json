@@ -11,7 +11,8 @@
     "build-babel": "babel ./src -d ./build/src",
     "build": "npm run clean && npm run build-babel",
     "production": "npm run build && node ./build/src/server.js",
-    "dev": "cross-env BUILD_MODE=dev nodemon --exec babel-node ./src/server.js"
+    "dev": "cross-env BUILD_MODE=dev nodemon --exec babel-node ./src/server.js",
+    "seed": "cross-env BUILD_MODE=dev babel-node ./src/scripts/seed.js"
   },
   "dependencies": {
     "@babel/runtime": "^7.22.10",
