@@ -4,6 +4,7 @@ import { userValidation } from '~/validations/userValidation.js'
 import { userController } from '~/controllers/userController.js'
 import { authMiddleware } from '~/middlewares/authMiddleware.js'
 import { multerUploadMiddlewares } from '~/middlewares/multerUploadMiddlewares.js'
+import { userModel } from '~/models/userModel.js'
 
 Router.route('/register').post(
   userValidation.createNew,
@@ -21,7 +22,6 @@ Router.route('/logout').delete(userController.logout)
 
 Router.route('/refresh_token').get(userController.refreshToken)
 
-// Get current user's info
 Router.route('/me').get(authMiddleware.isAuthorized, userController.getMe)
 
 /** Favorites APIs */
@@ -46,9 +46,10 @@ Router.route('/update').put(
   userController.update
 )
 
-/** Admin APIs */
+/** Admin APIs — yêu cầu phân quyền ADMIN */
 Router.route('/all').get(
   authMiddleware.isAuthorized,
+  authMiddleware.requireRoles(userModel.USER_ROLES.ADMIN),
   userController.getAllUsers
 )
 

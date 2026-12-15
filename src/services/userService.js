@@ -13,7 +13,6 @@ import crypto from 'crypto'
 
 const createNew = async (reqBody) => {
   try {
-    // Hash the password before saving
     const salt = await bcrypt.genSalt(10)
     const hashedPassword = await bcrypt.hash(reqBody.password, salt)
     const verifyToken = crypto.randomBytes(32).toString('hex')
@@ -28,9 +27,7 @@ const createNew = async (reqBody) => {
     const createdUser = await userModel.createNew(newUser)
     const getNewUser = await userModel.findOneById(createdUser.insertedId)
 
-    // Don't return password
-    delete getNewUser.password
-    return getNewUser
+    return userModel.sanitizeUser(getNewUser)
   } catch (error) {
     throw error
   }
@@ -48,13 +45,12 @@ const verifyAccount = async (reqBody) => {
       )
     }
 
-    // Nếu token hợp lệ, kích hoạt tài khoản và xóa token
-    const updatedUser = await userModel.update(user._id, {
+    const updatedUser = await userModel.updateInternal(user._id, {
       isActive: true,
       verifyToken: null
     })
 
-    return updatedUser
+    return userModel.sanitizeUser(updatedUser)
   } catch (error) {
     throw error
   }
@@ -87,30 +83,37 @@ const login = async (reqBody) => {
       )
     }
 
-    // Create Access Token
     const accessToken = await JwtProvider.generationToken(
       { _id: user._id.toString(), email: user.email, role: user.role },
       ENV.ACCESS_TOKEN_SECRET_SIGNATURE,
       ENV.ACCESS_TOKEN_LIFE
     )
 
-    // Có thể sử dụng phương pháp tạo Schema Sesstion để lưu refreshToken tăng bảo mật Như video https://www.youtube.com/watch?v=33BUj_fLNgk&t=2s
-    // Create Refresh Token
     const refreshToken = await JwtProvider.generationToken(
       { _id: user._id.toString(), email: user.email, role: user.role },
       ENV.REFRESH_TOKEN_SECRET_SIGNATURE,
       ENV.REFRESH_TOKEN_LIFE
     )
 
-    await userModel.update(user._id, { refreshToken })
+    await userModel.updateInternal(user._id, { refreshToken })
 
-    // Don't return sensitive info
-    delete user.password
-    delete user.refreshToken
-
-    return { user, accessToken, refreshToken }
+    return { user: userModel.sanitizeUser(user), accessToken, refreshToken }
   } catch (error) {
     throw error
+  }
+}
+
+const revokeRefreshToken = async (token) => {
+  try {
+    const decoded = await JwtProvider.verifyToken(
+      token,
+      ENV.REFRESH_TOKEN_SECRET_SIGNATURE
+    )
+    if (decoded?._id) {
+      await userModel.updateInternal(decoded._id, { refreshToken: null })
+    }
+  } catch {
+    // Token already invalid/expired; nothing to revoke
   }
 }
 
@@ -156,8 +159,7 @@ const update = async (userId, updateData, userAvatarFile) => {
     }
 
     const updatedUser = await userModel.update(userId, updateData)
-    delete updatedUser.password
-    return updatedUser
+    return userModel.sanitizeUser(updatedUser)
   } catch (error) {
     throw error
   }
@@ -169,11 +171,7 @@ const getDetails = async (userId) => {
     if (!user) {
       throw new ApiError(StatusCodes.NOT_FOUND, 'User not found.')
     }
-    // Don't return sensitive info
-    delete user.password
-    delete user.refreshToken
-    delete user.verifyToken
-    return user
+    return userModel.sanitizeUser(user)
   } catch (error) {
     throw error
   }
@@ -200,6 +198,9 @@ const addFavorite = async (userId, listingId) => {
 
 const removeFavorite = async (userId, listingId) => {
   try {
+    if (!ObjectId.isValid(listingId)) {
+      throw new ApiError(StatusCodes.BAD_REQUEST, 'Invalid listing ID.')
+    }
     await GET_DB()
       .collection(userModel.USER_COLLECTION_NAME)
       .updateOne(
@@ -250,6 +251,7 @@ export const userService = {
   createNew,
   verifyAccount,
   login,
+  revokeRefreshToken,
   refreshToken,
   update,
   getDetails,

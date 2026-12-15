@@ -1,15 +1,35 @@
 import Joi from 'joi'
 import { StatusCodes } from 'http-status-codes'
 import ApiError from '~/utils/ApiError'
+import { listingModel } from '~/models/listingModel'
 
 const createNew = async (req, res, next) => {
   const correctCondition = Joi.object({
-    title: Joi.string().required().min(3).max(100).trim().strict(),
-    description: Joi.string().required().min(10).max(5000).trim(),
+    title: Joi.string().required().min(5).max(150).trim(),
+    description: Joi.string().allow('').max(5000).trim().optional(),
     price: Joi.number().required().min(0),
-    categoryId: Joi.string().required(),
-    images: Joi.array().items(Joi.string().uri()).optional(),
-    location: Joi.string().trim().strict().optional()
+    originalPrice: Joi.number().min(0).allow(null).optional(),
+    categoryId: Joi.string().required().trim(),
+    categoryName: Joi.string().trim().allow('').optional(),
+    condition: Joi.string().trim().max(80).optional(),
+    images: Joi.array().items(Joi.string().trim()).optional(),
+    location: Joi.string().trim().optional(),
+    district: Joi.string().trim().allow('').optional(),
+    status: Joi.string()
+      .valid(
+        listingModel.LISTING_STATUS.PUBLISHED,
+        listingModel.LISTING_STATUS.DRAFT,
+        listingModel.LISTING_STATUS.PENDING
+      )
+      .optional(),
+    specs: Joi.array()
+      .items(
+        Joi.object({
+          label: Joi.string().required(),
+          value: Joi.string().required()
+        })
+      )
+      .optional()
   })
 
   try {
@@ -24,21 +44,28 @@ const createNew = async (req, res, next) => {
 
 const updateListing = async (req, res, next) => {
   const correctCondition = Joi.object({
-    title: Joi.string().min(5).max(100).trim().strict(),
-    description: Joi.string().min(10).max(5000).trim().strict(),
+    title: Joi.string().min(5).max(150).trim(),
+    description: Joi.string().allow('').max(5000).trim(),
     price: Joi.number().min(0),
-    category: Joi.string(),
-    condition: Joi.string(),
-    images: Joi.array().items(Joi.string().uri()),
-    location: Joi.string().trim().strict(),
-    status: Joi.string(),
-    listingState: Joi.string()
+    originalPrice: Joi.number().min(0).allow(null),
+    categoryId: Joi.string().trim(),
+    categoryName: Joi.string().trim().allow(''),
+    condition: Joi.string().trim().max(80),
+    images: Joi.array().items(Joi.string().trim()),
+    location: Joi.string().trim(),
+    district: Joi.string().trim().allow(''),
+    status: Joi.string().valid(...Object.values(listingModel.LISTING_STATUS)),
+    specs: Joi.array().items(
+      Joi.object({
+        label: Joi.string().required(),
+        value: Joi.string().required()
+      })
+    )
   })
 
   try {
     await correctCondition.validateAsync(req.body, {
-      abortEarly: false,
-      allowUnknown: true
+      abortEarly: false
     })
     next()
   } catch (error) {

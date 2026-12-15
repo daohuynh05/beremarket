@@ -2,31 +2,40 @@ import { StatusCodes } from 'http-status-codes'
 import ms from 'ms'
 import { userModel } from '~/models/userModel'
 import { userService } from '~/services/userService'
+import { ENV } from '~/config/environment'
 import ApiError from '~/utils/ApiError'
+
+const getCookieOptions = () => {
+  const isProd = ENV.BUILD_MODE === 'production'
+  return {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? 'none' : 'lax',
+    maxAge: ms('14 days')
+  }
+}
 
 const createNew = async (req, res, next) => {
   try {
-    console.log(req.body)
-    const { username, email, password } = req.body
+    const { username, email, password, displayName } = req.body
 
-    const user = await userModel.findOneByEmail(req.body.email)
-    console.log(user)
+    const user = await userModel.findOneByEmail(email)
     if (user) {
       throw new ApiError(StatusCodes.CONFLICT, 'Email đã tồn tại.')
     }
-    const displayName = username
+
     const result = await userService.createNew({
       username,
       email,
       password,
-      displayName
+      displayName: displayName || username
     })
     res.status(StatusCodes.CREATED).json(result)
   } catch (error) {
     next(error)
   }
 }
-// Chưa cần sử dụng vì đang ở chế độ dev
+
 const verifyAccount = async (req, res, next) => {
   try {
     const result = await userService.verifyAccount(req.body)
@@ -39,19 +48,10 @@ const verifyAccount = async (req, res, next) => {
 const login = async (req, res, next) => {
   try {
     const result = await userService.login(req.body)
+    const cookieOpts = getCookieOptions()
 
-    res.cookie('accessToken', result.accessToken, {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'none',
-      maxAge: ms('14 days')
-    })
-    res.cookie('refreshToken', result.refreshToken, {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'none',
-      maxAge: ms('14 days')
-    })
+    res.cookie('accessToken', result.accessToken, cookieOpts)
+    res.cookie('refreshToken', result.refreshToken, cookieOpts)
 
     res.status(StatusCodes.OK).json(result)
   } catch (error) {
@@ -61,13 +61,18 @@ const login = async (req, res, next) => {
 
 const logout = async (req, res, next) => {
   try {
-    // In a stateless JWT architecture, logout is handled client-side.
-    // Server-side, we just clear the cookies.
     const token = req.cookies?.refreshToken
     if (token) {
-      res.clearCookie('accessToken')
-      res.clearCookie('refreshToken')
+      await userService.revokeRefreshToken(token)
     }
+
+    const clearOpts = {
+      httpOnly: true,
+      secure: ENV.BUILD_MODE === 'production',
+      sameSite: ENV.BUILD_MODE === 'production' ? 'none' : 'lax'
+    }
+    res.clearCookie('accessToken', clearOpts)
+    res.clearCookie('refreshToken', clearOpts)
 
     res.status(StatusCodes.OK).json({ message: 'Đăng xuất thành công.' })
   } catch (error) {
@@ -78,14 +83,7 @@ const logout = async (req, res, next) => {
 const refreshToken = async (req, res, next) => {
   try {
     const result = await userService.refreshToken(req.cookies?.refreshToken)
-
-    res.cookie('accessToken', result.accessToken, {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'none',
-      maxAge: ms('14 days')
-    })
-
+    res.cookie('accessToken', result.accessToken, getCookieOptions())
     res.status(StatusCodes.OK).json(result)
   } catch (error) {
     next(
@@ -103,7 +101,6 @@ const update = async (req, res, next) => {
     const userAvatarFile = req.file
 
     const result = await userService.update(userId, req.body, userAvatarFile)
-
     res.status(StatusCodes.OK).json(result)
   } catch (error) {
     next(error)
@@ -157,9 +154,10 @@ const getFavorites = async (req, res, next) => {
 
 const getAllUsers = async (req, res, next) => {
   try {
-    // Lấy tất cả người dùng, có thể thêm phân trang và bộ lọc sau này nếu cần
     const users = await userModel.find({})
-    res.status(StatusCodes.OK).json(users)
+    // Bảo mật: không bao giờ trả về password hash hoặc tokens
+    const safeUsers = users.map((u) => userModel.sanitizeUser(u))
+    res.status(StatusCodes.OK).json(safeUsers)
   } catch (error) {
     next(error)
   }

@@ -3,13 +3,19 @@ import { ENV } from '~/config/environment'
 import { JwtProvider } from '~/providers/JwtProvider'
 import ApiError from '~/utils/ApiError'
 
-// middlewares chịu trách nhiệm quan trọng xác thực JWT accesstoken nhận được  từ phía fe có hợp lệ không
-const isAuthorized = async (req, res, next) => {
-  // Lấy accessToken nằm trong request cookies phía client,- withCredential trong File authrizeAxios
-  // console.log(req)
-  const clientAccessToken = req.cookies?.accessToken
+const extractToken = (req) => {
+  if (req.cookies?.accessToken) return req.cookies.accessToken
+  const authHeader = req.headers?.authorization
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim()
+  }
+  return null
+}
 
-  // nếu như clientActoken không tồn tại thì trả về lỗi luôn clientAccessToken
+// Xác thực JWT accessToken (hỗ trợ cả HttpOnly Cookie và Bearer Header)
+const isAuthorized = async (req, res, next) => {
+  const clientAccessToken = extractToken(req)
+
   if (!clientAccessToken) {
     next(
       new ApiError(StatusCodes.UNAUTHORIZED, 'UNAUTHORIZED! (token not found)')
@@ -18,28 +24,57 @@ const isAuthorized = async (req, res, next) => {
   }
 
   try {
-    // Bước 1:Thực hiện giải mã token xem có hợp lệ hay không
     const accessTokenDecoded = await JwtProvider.verifyToken(
       clientAccessToken,
       ENV.ACCESS_TOKEN_SECRET_SIGNATURE
     )
-    // console.log(accessTokenDecoded)
-    // Bước 2: Quan trọng: nếu như cái token hợp lệ,, thì sẽ cần phải lưu thông tin giải mã được vào cái req.jwtDecoded,
-    // để sử dụng cho các tầng cần xử lý ở phía sau
     req.jwtDecoded = accessTokenDecoded
-    // Bước 3: Cho phép cái request đi tiếp
     next()
   } catch (error) {
-    // console.log('🚀 ~ authMiddlewares.js:27 ~ error:', error)
-    // Nếu cái accessToken nó bị hết hạn (expired) thì mình cần trả về một cái mã lỗi GONE_410 cho phía FE biết để gọi api refreshToken
     if (error?.message?.includes('jwt expired')) {
       next(new ApiError(StatusCodes.GONE, 'Cần gọi refresh token.'))
       return
     }
-    // Nếu như accessToken không hợp lệ do bất kỳ điều  gì thì khác vụ hết hạn thì chúng ta thẳng try {
-    // trả về mã 401 cho phía FE gọi api sign_out luôn
     next(new ApiError(StatusCodes.UNAUTHORIZED, 'UNAUTHORIZED! (invalid)'))
   }
 }
 
-export const authMiddleware = { isAuthorized }
+// Cho phép route công khai đọc thông tin user nếu có token hợp lệ, không chặn khách vãng lai
+const optionalAuth = async (req, res, next) => {
+  const clientAccessToken = extractToken(req)
+  if (!clientAccessToken) {
+    return next()
+  }
+  try {
+    req.jwtDecoded = await JwtProvider.verifyToken(
+      clientAccessToken,
+      ENV.ACCESS_TOKEN_SECRET_SIGNATURE
+    )
+  } catch {
+    req.jwtDecoded = null
+  }
+  next()
+}
+
+// Phân quyền RBAC theo vai trò (client | seller | admin)
+const requireRoles = (...allowedRoles) => {
+  return (req, res, next) => {
+    const userRole = req.jwtDecoded?.role
+    if (!userRole || !allowedRoles.includes(userRole)) {
+      next(
+        new ApiError(
+          StatusCodes.FORBIDDEN,
+          'Bạn không có quyền truy cập tài nguyên này.'
+        )
+      )
+      return
+    }
+    next()
+  }
+}
+
+export const authMiddleware = {
+  isAuthorized,
+  optionalAuth,
+  requireRoles
+}

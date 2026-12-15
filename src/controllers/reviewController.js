@@ -9,12 +9,21 @@ const createNew = async (req, res, next) => {
     const { listingId, rating, comment } = req.body
 
     const listing = await listingModel.findOneById(listingId)
-    if (!listing) {
+    if (!listing || listing._destroy) {
       throw new ApiError(StatusCodes.NOT_FOUND, 'Listing not found.')
+    }
+
+    // Chặn người bán tự đánh giá sản phẩm của chính mình
+    if (listing.sellerId.toString() === userId.toString()) {
+      throw new ApiError(
+        StatusCodes.FORBIDDEN,
+        'Bạn không thể tự đánh giá sản phẩm do chính mình đăng.'
+      )
     }
 
     const reviewData = {
       userId: userId.toString(),
+      sellerId: listing.sellerId.toString(),
       listingId,
       rating,
       comment
@@ -44,8 +53,7 @@ const updateReview = async (req, res, next) => {
     const updateData = req.body
 
     const review = await reviewModel.findOneById(reviewId)
-
-    if (!review) {
+    if (!review || review._destroy) {
       throw new ApiError(StatusCodes.NOT_FOUND, 'Review not found.')
     }
 
@@ -64,14 +72,14 @@ const deleteReview = async (req, res, next) => {
   try {
     const { reviewId } = req.params
     const userId = req.jwtDecoded._id.toString()
+    const isAdmin = req.jwtDecoded.role === 'admin'
 
     const review = await reviewModel.findOneById(reviewId)
-
-    if (!review) {
+    if (!review || review._destroy) {
       throw new ApiError(StatusCodes.NOT_FOUND, 'Review not found.')
     }
 
-    if (review.userId.toString() !== userId) {
+    if (!isAdmin && review.userId.toString() !== userId) {
       throw new ApiError(StatusCodes.FORBIDDEN, 'You are not authorized to delete this review.')
     }
 

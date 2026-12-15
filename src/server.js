@@ -28,8 +28,8 @@ const START_SEVER = () => {
   // xử lý cors
   app.use(cors(corsOptions))
 
-  // enable req.body json data
-  app.use(express.json())
+  // enable req.body json data with safe payload cap
+  app.use(express.json({ limit: '5mb' }))
 
   app.use('/v1', APIs_V1)
   // app.use(express.urlencoded({ extended: true }))

@@ -7,14 +7,13 @@ const getStats = async (req, res, next) => {
     const totalUsers = await userModel.countDocuments({})
 
     const activeListings = await listingModel.countDocuments({
-      status: 'PUBLISHED',
+      status: listingModel.LISTING_STATUS.PUBLISHED,
       _destroy: false
     })
 
-    const oneWeekAgo = new Date()
-    oneWeekAgo.setDate(oneWeekAgo.getDate() - 7)
+    const oneWeekAgoTimestamp = Date.now() - 7 * 24 * 60 * 60 * 1000
     const newUsersThisWeek = await userModel.countDocuments({
-      createdAt: { $gte: oneWeekAgo }
+      createdAt: { $gte: oneWeekAgoTimestamp }
     })
 
     res.status(StatusCodes.OK).json({

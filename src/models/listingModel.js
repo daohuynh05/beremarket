@@ -1,39 +1,41 @@
 import Joi from 'joi'
-import { eq } from 'lodash'
 import { ObjectId } from 'mongodb'
 import { GET_DB } from '~/config/mongodb'
-
-// Define constants for status and condition to ensure consistency
-const LISTING_CONDITION = {
-  NEW: 'new',
-  LIKE_NEW: 'like_new',
-  USED: 'used'
-}
 
 const LISTING_STATUS = {
   PENDING: 'PENDING',
   PUBLISHED: 'PUBLISHED',
+  DRAFT: 'DRAFT',
+  HIDDEN: 'HIDDEN',
+  SOLD: 'SOLD',
   EXPIRED: 'EXPIRED',
   DELETED: 'DELETED'
 }
 
 const LISTING_COLLECTION_NAME = 'listings'
 const LISTING_COLLECTION_SCHEMA = Joi.object({
-  // sellerId will be validated as a string, but should be an ObjectId.
-  // We will convert it to ObjectId before database operations.
   sellerId: Joi.string().required(),
-  title: Joi.string().required().min(5).max(100).trim().strict(),
-  description: Joi.string().required().min(10).max(5000).trim(),
+  title: Joi.string().required().min(5).max(150).trim().strict(),
+  description: Joi.string().allow('').max(5000).trim().default(''),
   price: Joi.number().required().min(0),
+  originalPrice: Joi.number().min(0).allow(null).default(null),
   categoryId: Joi.string().required().trim().strict(),
-  // condition: Joi.string()
-  //   .valid(...Object.values(LISTING_CONDITION))
-  //   .required(),
-  images: Joi.array().items(Joi.string().uri()).default([]),
-  location: Joi.string().trim().strict().default(null),
+  categoryName: Joi.string().trim().allow('').default(''),
+  condition: Joi.string().trim().max(80).default('Đã qua sử dụng'),
+  images: Joi.array().items(Joi.string().trim()).default([]),
+  location: Joi.string().trim().allow(null, '').default('TP. Hồ Chí Minh'),
+  district: Joi.string().trim().allow(null, '').default(''),
   status: Joi.string()
     .valid(...Object.values(LISTING_STATUS))
-    .default(LISTING_STATUS.PENDING),
+    .default(LISTING_STATUS.PUBLISHED),
+  specs: Joi.array()
+    .items(
+      Joi.object({
+        label: Joi.string().required(),
+        value: Joi.string().required()
+      })
+    )
+    .default([]),
   expried_at: Joi.date().timestamp('javascript').default(null),
   views: Joi.number().default(0),
   isFeatured: Joi.boolean().default(false),
@@ -42,11 +44,17 @@ const LISTING_COLLECTION_SCHEMA = Joi.object({
   _destroy: Joi.boolean().default(false)
 })
 
-const INVALID_UPDATE_FIELDS = ['_id', 'sellerId', 'createdAt']
+// Chặn mass assignment các trường hệ thống
+const INVALID_UPDATE_FIELDS = [
+  '_id',
+  'sellerId',
+  'views',
+  'isFeatured',
+  'createdAt',
+  '_destroy'
+]
 
 const validateBeforeCreate = async (data) => {
-  // We need to ensure sellerId is a valid ObjectId string, but Joi doesn't have a built-in rule for it without custom extensions.
-  // The conversion to ObjectId will happen in the createNew function.
   return await LISTING_COLLECTION_SCHEMA.validateAsync(data, {
     abortEarly: false
   })
@@ -57,18 +65,13 @@ const createNew = async (data) => {
     const validData = await validateBeforeCreate(data)
     const dataToInsert = {
       ...validData,
-      sellerId: new ObjectId(validData.sellerId) // Convert string to ObjectId
+      sellerId: new ObjectId(validData.sellerId)
     }
     return await GET_DB()
       .collection(LISTING_COLLECTION_NAME)
       .insertOne(dataToInsert)
   } catch (error) {
-    // Catching potential ObjectId creation errors if the string is invalid
-    if (
-      error.message.includes(
-        'Argument passed in must be a string of 12 bytes or a string of 24 hex characters'
-      )
-    ) {
+    if (error.message?.includes('must be a string of 12 bytes')) {
       throw new Error('Invalid sellerId format.')
     }
     throw new Error(error)
@@ -77,17 +80,15 @@ const createNew = async (data) => {
 
 const findOneById = async (listingId) => {
   try {
+    if (!ObjectId.isValid(listingId)) return null
     return await GET_DB()
       .collection(LISTING_COLLECTION_NAME)
-      .findOne({
-        _id: new ObjectId(listingId)
-      })
+      .findOne({ _id: new ObjectId(listingId) })
   } catch (error) {
     throw new Error(error)
   }
 }
 
-// A function to find all listings, with optional filters
 const find = async (filter = {}, options = {}) => {
   try {
     const db = GET_DB()
@@ -100,43 +101,52 @@ const find = async (filter = {}, options = {}) => {
 
 const update = async (listingId, updateData) => {
   try {
-    Object.keys(updateData).forEach((fieldName) => {
+    const cleanData = { ...updateData }
+    Object.keys(cleanData).forEach((fieldName) => {
       if (INVALID_UPDATE_FIELDS.includes(fieldName)) {
-        delete updateData[fieldName]
+        delete cleanData[fieldName]
       }
     })
 
-    if (updateData.price) updateData.price = Number(updateData.price)
+    if (cleanData.price !== undefined) cleanData.price = Number(cleanData.price)
 
     const dataToUpdate = {
-      ...updateData,
+      ...cleanData,
       updatedAt: Date.now()
     }
 
-    const result = await GET_DB()
+    return await GET_DB()
       .collection(LISTING_COLLECTION_NAME)
       .findOneAndUpdate(
         { _id: new ObjectId(listingId) },
         { $set: dataToUpdate },
         { returnDocument: 'after' }
       )
-    return result
   } catch (error) {
     throw new Error(error)
   }
 }
 
-// Using soft delete by setting _destroy to true
+const incrementViews = async (listingId) => {
+  try {
+    if (!ObjectId.isValid(listingId)) return null
+    return await GET_DB()
+      .collection(LISTING_COLLECTION_NAME)
+      .updateOne({ _id: new ObjectId(listingId) }, { $inc: { views: 1 } })
+  } catch {
+    return null
+  }
+}
+
 const deleteOneById = async (listingId) => {
   try {
-    const result = await GET_DB()
+    return await GET_DB()
       .collection(LISTING_COLLECTION_NAME)
       .findOneAndUpdate(
         { _id: new ObjectId(listingId) },
-        { $set: { _destroy: true, updatedAt: Date.now() } },
+        { $set: { _destroy: true, status: LISTING_STATUS.DELETED, updatedAt: Date.now() } },
         { returnDocument: 'after' }
       )
-    return result
   } catch (error) {
     throw new Error(error)
   }
@@ -155,10 +165,12 @@ const countDocuments = async (filter = {}) => {
 export const listingModel = {
   LISTING_COLLECTION_NAME,
   LISTING_COLLECTION_SCHEMA,
+  LISTING_STATUS,
   createNew,
   findOneById,
   find,
   update,
+  incrementViews,
   deleteOneById,
   countDocuments
 }
