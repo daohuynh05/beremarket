@@ -42,9 +42,10 @@ const START_SEVER = () => {
   app.use(errorHandlingMiddleware)
 
   if (ENV.BUILD_MODE === 'production') {
-    server.listen(process.env.PORT, () => {
+    const port = process.env.PORT || 8017
+    server.listen(port, '0.0.0.0', () => {
       console.log(
-        `Hello Liptwo, I on Production am running at ${process.env.PORT}/`
+        `Remarket Backend Production is running on 0.0.0.0:${port}`
       )
     })
   } else {
