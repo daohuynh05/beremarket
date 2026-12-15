@@ -7,10 +7,11 @@ import { categoryRoute } from './categoryRoute.js'
 import { reviewRoute } from './reviewRoute.js'
 import { messageRoute } from './messageRoute.js'
 import { dashboardRoute } from './dashboardRoute.js'
+import { sellerRoute } from './sellerRoute.js'
+import { orderRoute } from './orderRoute.js'
 
-// api v1 status
 Router.get('/', (req, res) => {
-  res.send('<h1>Bird Home Page</h1><hr>')
+  res.send('<h1>Remarket API v1</h1><hr>')
 })
 Router.get('/status', (req, res) => {
   res.status(StatusCodes.OK).json({
@@ -34,6 +35,13 @@ Router.use('/reviews', reviewRoute)
 /** Message APIs */
 Router.use('/messages', messageRoute)
 
+/** Seller Center APIs */
+Router.use('/seller', sellerRoute)
+
+/** Buyer Order / Offer APIs */
+Router.use('/orders', orderRoute)
+
+/** Admin Dashboard APIs */
 Router.use('/dashboard', dashboardRoute)
 
 export const APIs_V1 = Router
